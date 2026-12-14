@@ -1,0 +1,20 @@
+# ===== 前端 =====
+node_modules/
+dist/
+.vite/
+*.local
+pnpm-lock.yaml
+
+# ===== 后端 =====
+__pycache__/
+*.pyc
+venv/
+.env/
+# 数据库和上传的图片绝不传 Github
+*.db
+uploads/
+
+# ===== 编辑器 =====
+.vscode/
+.idea/
+.DS_Store
