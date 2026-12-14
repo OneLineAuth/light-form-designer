@@ -4,7 +4,21 @@ import type {
   ParseIssue, ParseResult, ParseMeta,
 } from '@/types/form';
 
-// 👇 新增：中英文表头映射字典
+const TYPE_ENUM: FieldType[] = [
+  'text', 'textarea', 'number', 'email', 'phone',
+  'date', 'select', 'radio', 'checkbox', 'switch', 'image',
+];
+const WITH_OPTIONS: FieldType[] = ['select', 'radio', 'checkbox'];
+const RESERVED = new Set(['id', 'created_at', 'updated_at', '__proto__', 'constructor']);
+const FIELD_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
+
+const KNOWN_COLS = new Set([
+  'field', 'label', 'type', 'required', 'options', 'default', 'placeholder',
+  'maxlength', 'min', 'max', 'pattern', 'patternmsg', 'order',
+  'listvisible', 'detailvisible', 'filterable', 'width', 'colspan', 'group',
+]);
+
+// 中英文表头映射字典
 const HEADER_MAP: Record<string, string> = {
   '字段名': 'field', 'field': 'field',
   '标签': 'label', '标签名': 'label', 'label': 'label',
@@ -27,22 +41,7 @@ const HEADER_MAP: Record<string, string> = {
   '分组': 'group', 'group': 'group',
 };
 
-const TYPE_ENUM: FieldType[] = [
-  'text', 'textarea', 'number', 'email', 'phone',
-  'date', 'select', 'radio', 'checkbox', 'switch','image'
-];
-const WITH_OPTIONS: FieldType[] = ['select', 'radio', 'checkbox'];
-const RESERVED = new Set(['id', 'created_at', 'updated_at', '__proto__', 'constructor']);
-const FIELD_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
-
-const KNOWN_COLS = new Set([
-  'field', 'label', 'type', 'required', 'options', 'default', 'placeholder',
-  'maxlength', 'min', 'max', 'pattern', 'patternmsg', 'order',
-  'listvisible', 'detailvisible', 'filterable', 'width', 'colspan', 'group',
-]);
-
 export function parseFormXlsx(buf: ArrayBuffer, meta: ParseMeta): ParseResult {
-console.log("=== 解析器已更新，当前版本 V2 ===");
   const issues: ParseIssue[] = [];
   const fatal = (code: string, message: string, row?: number) =>
     issues.push({ code, level: 'fatal', message, row });
@@ -56,7 +55,7 @@ console.log("=== 解析器已更新，当前版本 V2 ===");
     fatal('E001', '解析失败：文件不是有效的 xlsx');
     return { schema: null, issues };
   }
-  
+
   const sheetName = wb.SheetNames.find((n) => n.trim() === '_schema');
   if (!sheetName) {
     fatal('E001', '未找到 `_schema` 工作表，请确认 Sheet 名称（大小写敏感）');
@@ -74,14 +73,14 @@ console.log("=== 解析器已更新，当前版本 V2 ===");
     fatal('E002', '`_schema` 为空或缺少表头');
     return { schema: null, issues };
   }
-  
+
   const colIndex: Record<string, number> = {};
   const unknownCols: string[] = [];
   headerRow.forEach((c, i) => {
     const rawKey = String(c ?? '').trim();
-    // 先查映射字典，查不到就转小写
-    const key = HEADER_MAP[rawKey] || rawKey.toLowerCase(); 
-    if (!key) return;
+    if (!rawKey) return;
+    // 先查中文映射，没有再转小写
+    const key = HEADER_MAP[rawKey] || rawKey.toLowerCase();
     colIndex[key] = i;
     if (!KNOWN_COLS.has(key)) unknownCols.push(rawKey);
   });
@@ -175,14 +174,21 @@ console.log("=== 解析器已更新，当前版本 V2 ===");
       }
     }
 
-    let colSpan: 12 | 24 = 24;
+    // 自由栅格跨度：1~24 任意整数
+    let colSpan = 24;
     const rawSpan = cell('colspan');
     if (rawSpan) {
       const n = Number(rawSpan);
-      if (n === 12 || n === 24) colSpan = n;
-      else warn('W005', `colSpan "${rawSpan}" 非法，已降级为 24`, excelRow);
+      if (Number.isInteger(n) && n >= 1 && n <= 24) {
+        colSpan = n;
+      } else {
+        warn('W005', `colSpan "${rawSpan}" 非法（需为 1~24 的整数），已降级为 24`, excelRow);
+      }
     }
-    if (type === 'textarea') colSpan = 24;
+    // textarea 未显式填跨度时默认独占一行
+    if (type === 'textarea' && !rawSpan) {
+      colSpan = 24;
+    }
 
     const num = (name: string): number | undefined => {
       const raw = cell(name);
@@ -210,7 +216,7 @@ console.log("=== 解析器已更新，当前版本 V2 ===");
       order: orderRaw ?? excelRow * 10,
       listVisible: parseBoolDefault(cell('listvisible'), true, excelRow, issues),
       detailVisible: parseBoolDefault(cell('detailvisible'), true, excelRow, issues),
-	  filterable: parseBool(cell('filterable'), excelRow, issues),
+      filterable: parseBool(cell('filterable'), excelRow, issues),
       width: widthRaw ?? 140,
       colSpan,
       group: cell('group') || undefined,
@@ -230,6 +236,21 @@ console.log("=== 解析器已更新，当前版本 V2 ===");
     return { schema: null, issues };
   }
   fields.sort((a, b) => a.order - b.order || a.sourceRow - b.sourceRow);
+
+  // 按最终渲染顺序校验每行栅格组合是否刚好凑成 24
+  let rowSum = 0;
+  fields.forEach((f) => {
+    rowSum += f.colSpan;
+    if (rowSum > 24) {
+      warn('W007', `字段 "${f.label}" 所在行栅格总跨度超过 24（当前累计 ${rowSum}），会导致自动换行`, f.sourceRow);
+      rowSum = f.colSpan;
+    } else if (rowSum === 24) {
+      rowSum = 0;
+    }
+  });
+  if (rowSum > 0) {
+    warn('W008', `最后一行栅格总跨度为 ${rowSum}，不足 24，页面右侧可能会留白`);
+  }
 
   const schema: FormSchema = {
     formId: meta.formId,

@@ -3,7 +3,8 @@
     ref="formRef"
     :model="formData"
     :rules="rules"
-    label-position="top"
+    label-position="right"
+    label-width="100px"
     class="dynamic-form"
     @submit.prevent
   >
@@ -22,7 +23,7 @@
             :maxlength="field.maxLength"
             clearable
           />
-          
+
           <!-- 多行文本 -->
           <el-input
             v-else-if="field.type === 'textarea'"
@@ -106,7 +107,6 @@
 
           <!-- 图片上传 -->
           <div v-else-if="field.type === 'image'" style="width: 100%">
-            <!-- 预览 -->
             <el-image
               v-if="formData[field.field]"
               :src="formData[field.field]"
@@ -114,7 +114,6 @@
               :preview-src-list="[formData[field.field]]"
               fit="cover"
             />
-            <!-- 上传按钮 -->
             <el-upload
               action="/api/upload"
               :show-file-list="false"
@@ -124,7 +123,6 @@
               <el-button size="small" type="primary">上传图片</el-button>
             </el-upload>
           </div>
-          
         </el-form-item>
       </el-col>
     </el-row>
@@ -187,7 +185,7 @@ watch(
     const newRules: FormRules = {};
     fields.forEach((field: FieldSchema) => {
       const fieldRules: any[] = [];
-      
+
       if (field.required) {
         fieldRules.push({
           required: true,
@@ -234,7 +232,7 @@ const handleSubmit = async () => {
   });
 };
 
-// --- 图片上传相关 ---
+// 图片上传
 const handleImageSuccess = (fieldName: string, res: any) => {
   if (res.code === 0) {
     formData[fieldName] = res.data.url;
@@ -259,6 +257,27 @@ const beforeImageUpload = (file: File) => {
   max-width: 960px;
   margin: 0 auto;
 }
+
+/* 统一标签区域：固定宽度、右对齐、不换行 */
+:deep(.el-form-item__label) {
+  width: 100px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  justify-content: flex-end;
+}
+
+/* 内容区域占满剩余宽度 */
+:deep(.el-form-item__content) {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 数字输入框文字左对齐，跟普通输入框保持一致 */
+:deep(.el-input-number .el-input__inner) {
+  text-align: left;
+}
+
 .form-actions {
   display: flex;
   justify-content: flex-end;

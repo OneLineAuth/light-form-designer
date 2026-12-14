@@ -4,12 +4,12 @@
       <h2 class="title">{{ globalConfig.systemName }}</h2>
       <el-form :model="loginForm" :rules="rules" ref="formRef">
         <el-form-item prop="username">
-          <el-input v-model="loginForm.username" placeholder="请输入账号 (admin)" size="large" clearable>
+          <el-input v-model="loginForm.username" placeholder="请输入账号(admin)" size="large" clearable>
             <template #prefix><el-icon><User /></el-icon></template>
           </el-input>
         </el-form-item>
         <el-form-item prop="password">
-          <el-input v-model="loginForm.password" type="password" placeholder="请输入密码 (123456)" size="large" show-password @keyup.enter="handleLogin">
+          <el-input v-model="loginForm.password" type="password" placeholder="请输入密码(123456)" size="large" show-password @keyup.enter="handleLogin">
             <template #prefix><el-icon><Lock /></el-icon></template>
           </el-input>
         </el-form-item>

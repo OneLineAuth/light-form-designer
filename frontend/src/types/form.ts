@@ -25,7 +25,7 @@ export interface FieldSchema {
   detailVisible: boolean;
   filterable?: boolean;
   width: number;
-  colSpan: 12 | 24;
+  colSpan: number;
   group?: string;
   sourceRow: number;
 }
