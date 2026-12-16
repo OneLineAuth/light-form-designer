@@ -2,7 +2,7 @@
   <el-form
     ref="formRef"
     :model="formData"
-    :rules="rules"
+    :rules="formRules"
     label-position="right"
     label-width="100px"
     class="dynamic-form"
@@ -10,12 +10,11 @@
   >
     <el-row :gutter="24">
       <el-col
-        v-for="field in schema.fields"
+        v-for="field in visibleFields"
         :key="field.field"
         :span="field.colSpan"
       >
         <el-form-item :label="field.label" :prop="field.field">
-          <!-- 文本输入 -->
           <el-input
             v-if="['text', 'email', 'phone'].includes(field.type)"
             v-model="formData[field.field]"
@@ -24,7 +23,6 @@
             clearable
           />
 
-          <!-- 多行文本 -->
           <el-input
             v-else-if="field.type === 'textarea'"
             v-model="formData[field.field]"
@@ -34,7 +32,6 @@
             :maxlength="field.maxLength"
           />
 
-          <!-- 数字输入 -->
           <el-input-number
             v-else-if="field.type === 'number'"
             v-model="formData[field.field]"
@@ -45,7 +42,6 @@
             controls-position="right"
           />
 
-          <!-- 日期选择 -->
           <el-date-picker
             v-else-if="field.type === 'date'"
             v-model="formData[field.field]"
@@ -55,29 +51,28 @@
             style="width: 100%"
           />
 
-          <!-- 下拉选择 -->
           <el-select
             v-else-if="field.type === 'select'"
             v-model="formData[field.field]"
             :placeholder="field.placeholder || '请选择'"
+            :loading="loadingOptions[field.field]"
             style="width: 100%"
             clearable
           >
             <el-option
-              v-for="opt in field.options"
+              v-for="opt in getFieldOptions(field)"
               :key="opt.value"
               :label="opt.label"
               :value="opt.value"
             />
           </el-select>
 
-          <!-- 单选框 -->
           <el-radio-group
             v-else-if="field.type === 'radio'"
             v-model="formData[field.field]"
           >
             <el-radio
-              v-for="opt in field.options"
+              v-for="opt in getFieldOptions(field)"
               :key="opt.value"
               :label="opt.value"
             >
@@ -85,13 +80,12 @@
             </el-radio>
           </el-radio-group>
 
-          <!-- 多选框 -->
           <el-checkbox-group
             v-else-if="field.type === 'checkbox'"
             v-model="formData[field.field]"
           >
             <el-checkbox
-              v-for="opt in field.options"
+              v-for="opt in getFieldOptions(field)"
               :key="opt.value"
               :label="opt.value"
             >
@@ -99,13 +93,11 @@
             </el-checkbox>
           </el-checkbox-group>
 
-          <!-- 开关 -->
           <el-switch
             v-else-if="field.type === 'switch'"
             v-model="formData[field.field]"
           />
 
-          <!-- 图片上传 -->
           <div v-else-if="field.type === 'image'" style="width: 100%">
             <el-image
               v-if="formData[field.field]"
@@ -115,19 +107,19 @@
               fit="cover"
             />
             <el-upload
-              action="/api/upload"
-              :show-file-list="false"
-              :on-success="(res: any) => handleImageSuccess(field.field, res)"
-              :before-upload="beforeImageUpload"
-            >
-              <el-button size="small" type="primary">上传图片</el-button>
-            </el-upload>
+			  action="/api/upload"
+			  :headers="uploadHeaders"
+			  :show-file-list="false"
+			  :on-success="(res: any) => handleImageSuccess(field.field, res)"
+			  :before-upload="beforeImageUpload"
+			>
+			  <el-button size="small" type="primary">上传图片</el-button>
+			</el-upload>
           </div>
         </el-form-item>
       </el-col>
     </el-row>
 
-    <!-- 底部操作区 -->
     <div class="form-actions">
       <el-button @click="$emit('cancel')">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="handleSubmit">
@@ -138,10 +130,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch } from 'vue';
+import { ref, reactive, watch, computed, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import type { FormInstance, FormRules } from 'element-plus';
-import type { FormSchema, FieldSchema } from '@/types/form';
+import type { FormSchema, FieldSchema, FieldOption } from '@/types/form';
+import { evaluateCondition } from '@/utils/rules';
+import { invokeDatasource } from '@/api/forms';
 
 const props = defineProps<{
   schema: FormSchema;
@@ -158,7 +152,10 @@ const emit = defineEmits<{
 const formRef = ref<FormInstance>();
 const formData = reactive<Record<string, any>>({ ...props.modelValue });
 
-// 监听外部传入的数据变化（编辑时回显）
+const dynamicOptions = reactive<Record<string, FieldOption[]>>({});
+const loadingOptions = reactive<Record<string, boolean>>({});
+const requestSeq = reactive<Record<string, number>>({});
+
 watch(
   () => props.modelValue,
   (val) => {
@@ -167,7 +164,6 @@ watch(
   { deep: true }
 );
 
-// 监听内部输入变化，同步给父组件
 watch(
   formData,
   (val) => {
@@ -176,63 +172,223 @@ watch(
   { deep: true }
 );
 
-// 自动生成校验规则
-const rules = reactive<FormRules>({});
+// -------- 联动规则 --------
+
+const fieldStates = computed<Record<string, { visible: boolean; required: boolean }>>(() => {
+  const states: Record<string, { visible: boolean; required: boolean }> = {};
+  const rules = props.schema.rules || [];
+
+  props.schema.fields.forEach((field) => {
+    let visible = true;
+    let required = field.required;
+
+    rules.forEach((rule) => {
+      if (rule.target !== field.field) return;
+      const match = evaluateCondition(rule.parsed, formData);
+
+      if (rule.action === 'visible') visible = match;
+      else if (rule.action === 'hidden') visible = !match;
+      else if (rule.action === 'required' && match) required = true;
+      else if (rule.action === 'optional' && match) required = false;
+    });
+
+    states[field.field] = { visible, required };
+  });
+
+  return states;
+});
+
+const visibleFields = computed<FieldSchema[]>(() => {
+  return props.schema.fields.filter((field) => {
+    const state = fieldStates.value[field.field];
+    return state ? state.visible : true;
+  });
+});
+
+const formRules = computed<FormRules>(() => {
+  const newRules: FormRules = {};
+
+  props.schema.fields.forEach((field) => {
+    const state = fieldStates.value[field.field];
+    if (state && !state.visible) return;
+
+    const fieldRules: any[] = [];
+
+    if (state?.required) {
+      fieldRules.push({
+        required: true,
+        message: `请填写${field.label}`,
+        trigger: ['blur', 'change'],
+      });
+    }
+
+    if (field.type === 'email') {
+      fieldRules.push({
+        pattern: /^[\w.-]+@[\w.-]+\.\w+$/,
+        message: '邮箱格式不正确',
+        trigger: 'blur',
+      });
+    } else if (field.type === 'phone') {
+      fieldRules.push({
+        pattern: /^1[3-9]\d{9}$/,
+        message: '手机号格式不正确',
+        trigger: 'blur',
+      });
+    } else if (field.pattern) {
+      fieldRules.push({
+        pattern: new RegExp(field.pattern),
+        message: field.patternMsg || `${field.label}格式不正确`,
+        trigger: 'blur',
+      });
+    }
+
+    if (fieldRules.length > 0) {
+      newRules[field.field] = fieldRules;
+    }
+  });
+
+  return newRules;
+});
 
 watch(
-  () => props.schema.fields,
-  (fields) => {
-    const newRules: FormRules = {};
-    fields.forEach((field: FieldSchema) => {
-      const fieldRules: any[] = [];
-
-      if (field.required) {
-        fieldRules.push({
-          required: true,
-          message: `请填写${field.label}`,
-          trigger: ['blur', 'change'],
-        });
-      }
-
-      if (field.type === 'email') {
-        fieldRules.push({
-          pattern: /^[\w.-]+@[\w.-]+\.\w+$/,
-          message: '邮箱格式不正确',
-          trigger: 'blur',
-        });
-      } else if (field.type === 'phone') {
-        fieldRules.push({
-          pattern: /^1[3-9]\d{9}$/,
-          message: '手机号格式不正确',
-          trigger: 'blur',
-        });
-      } else if (field.pattern) {
-        fieldRules.push({
-          pattern: new RegExp(field.pattern),
-          message: field.patternMsg || `${field.label}格式不正确`,
-          trigger: 'blur',
-        });
-      }
-
-      if (fieldRules.length > 0) {
-        newRules[field.field] = fieldRules;
+  fieldStates,
+  (states) => {
+    Object.keys(states).forEach((field) => {
+      if (!states[field].visible) {
+        formRef.value?.clearValidate(field);
       }
     });
-    Object.assign(rules, newRules);
   },
-  { immediate: true }
+  { deep: true }
 );
+
+// -------- 远程数据源 --------
+
+const getFieldOptions = (field: FieldSchema): FieldOption[] => {
+  if (field.optionsSource) {
+    return dynamicOptions[field.field] || [];
+  }
+  return field.options || [];
+};
+
+const normalizeDependencyField = (dep: string): string => {
+  const byKey = props.schema.fields.find((f) => f.field === dep);
+  if (byKey) return byKey.field;
+
+  const byLabel = props.schema.fields.find((f) => f.label === dep);
+  return byLabel ? byLabel.field : dep;
+};
+
+const getServiceDependencies = (field: FieldSchema): string[] => {
+  if (!field.optionsSource || !props.schema.services) return [];
+
+  const service = props.schema.services.find((s) => s.id === field.optionsSource);
+  if (!service) return [];
+
+  const matches = service.url.match(/\{([^}]+)\}/g) || [];
+  return matches.map((m) => normalizeDependencyField(m.slice(1, -1)));
+};
+
+const loadDatasource = async (field: FieldSchema) => {
+  if (!field.optionsSource || !props.schema.services) return;
+
+  const service = props.schema.services.find((s) => s.id === field.optionsSource);
+  if (!service) return;
+
+  const deps = getServiceDependencies(field);
+  const params: Record<string, any> = {};
+
+  for (const dep of deps) {
+    const value = formData[dep];
+    if (value === undefined || value === null || value === '') {
+      dynamicOptions[field.field] = [];
+      return;
+    }
+    params[dep] = value;
+  }
+
+  const seq = (requestSeq[field.field] || 0) + 1;
+  requestSeq[field.field] = seq;
+  loadingOptions[field.field] = true;
+
+  try {
+    const res = await invokeDatasource(props.schema.formId, service.id, params);
+    if (requestSeq[field.field] !== seq) return;
+
+    const items = res.data.data.items || [];
+    dynamicOptions[field.field] = items;
+
+    const current = formData[field.field];
+    if (current !== undefined && current !== null && current !== '') {
+      const exists = items.some((item) => String(item.value) === String(current));
+      if (!exists) {
+        formData[field.field] = field.type === 'checkbox' ? [] : '';
+      }
+    }
+  } catch (e) {
+    if (requestSeq[field.field] === seq) {
+      console.error('加载远程数据源失败', e);
+      ElMessage.error(`字段「${field.label}」数据源加载失败`);
+    }
+  } finally {
+    if (requestSeq[field.field] === seq) {
+      loadingOptions[field.field] = false;
+    }
+  }
+};
+
+onMounted(() => {
+  props.schema.fields.forEach((field) => {
+    if (field.optionsSource) {
+      loadDatasource(field);
+    }
+  });
+});
+
+// 只监听各数据源依赖字段的签名，选择城市不会再触发 s_city
+const dependencySignature = computed<Record<string, string>>(() => {
+  const sig: Record<string, string> = {};
+
+  props.schema.fields.forEach((field) => {
+    if (!field.optionsSource) return;
+    const deps = getServiceDependencies(field);
+    sig[field.field] = deps.map((d) => String(formData[d] ?? '')).join('|');
+  });
+
+  return sig;
+});
+
+watch(dependencySignature, (newSig, oldSig) => {
+  if (!oldSig) return;
+
+  Object.keys(newSig).forEach((fieldKey) => {
+    if (newSig[fieldKey] !== oldSig[fieldKey]) {
+      const field = props.schema.fields.find((f) => f.field === fieldKey);
+      if (field) {
+        loadDatasource(field);
+      }
+    }
+  });
+});
+
+// -------- 提交 --------
 
 const handleSubmit = async () => {
   if (!formRef.value) return;
   await formRef.value.validate((valid) => {
     if (valid) {
-      emit('submit', { ...formData });
+      const payload: Record<string, any> = {};
+      props.schema.fields.forEach((field) => {
+        const state = fieldStates.value[field.field];
+        if (!state || state.visible) {
+          payload[field.field] = formData[field.field];
+        }
+      });
+      emit('submit', payload);
     }
   });
 };
 
-// 图片上传
 const handleImageSuccess = (fieldName: string, res: any) => {
   if (res.code === 0) {
     formData[fieldName] = res.data.url;
@@ -250,6 +406,11 @@ const beforeImageUpload = (file: File) => {
   }
   return true;
 };
+
+const uploadHeaders = computed(() => {
+  const token = localStorage.getItem('token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+});
 </script>
 
 <style scoped>
@@ -258,7 +419,6 @@ const beforeImageUpload = (file: File) => {
   margin: 0 auto;
 }
 
-/* 统一标签区域：固定宽度、右对齐、不换行 */
 :deep(.el-form-item__label) {
   width: 100px;
   white-space: nowrap;
@@ -267,13 +427,11 @@ const beforeImageUpload = (file: File) => {
   justify-content: flex-end;
 }
 
-/* 内容区域占满剩余宽度 */
 :deep(.el-form-item__content) {
   flex: 1;
   min-width: 0;
 }
 
-/* 数字输入框文字左对齐，跟普通输入框保持一致 */
 :deep(.el-input-number .el-input__inner) {
   text-align: left;
 }

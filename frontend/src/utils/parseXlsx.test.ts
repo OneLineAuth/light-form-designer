@@ -124,4 +124,26 @@ describe('parseFormXlsx', () => {
     const e = r.issues.find((i) => i.code === 'E004');
     expect(e!.row).toBe(4);
   });
+  
+  it('解析 _rules 联动规则', () => {
+    const buf = buildXlsx({
+      _schema: [
+        HEAD,
+        ['type', '人员分类', 'select', 'true', '月嫂:1,育婴师:2', '', 'true', '24'],
+        ['phone', '联系电话', 'phone', 'false', '', '', 'true', '24'],
+      ],
+      _rules: [
+        ['规则ID', '目标字段', '动作', '条件'],
+        ['r1', '联系电话', 'visible', '人员分类 == 1'],
+        ['r2', 'phone', 'required', 'type == 1'],
+      ],
+    });
+
+    const r = parseFormXlsx(buf, META);
+    expect(r.schema).not.toBeNull();
+    expect(r.schema!.rules).toHaveLength(2);
+    expect(r.schema!.rules![0].target).toBe('phone');
+    expect(r.schema!.rules![0].parsed.field).toBe('type');
+    expect(r.schema!.rules![1].action).toBe('required');
+  });
 });

@@ -1,20 +1,25 @@
 <template>
   <PageContainer :title="schema?.name || '加载中...'">
     <template v-if="schema">
-      <!-- 👇 新增：当前生效的筛选条件展示区 -->
+      <!-- 当前生效的筛选条件展示区 -->
       <div v-if="activeFilterTags.length > 0" class="active-filters-bar">
         <span class="filter-label">当前筛选条件：</span>
         <el-tag
           v-for="tag in activeFilterTags"
           :key="tag.field"
           closable
-          @close="removeSingleFilter(tag.field)"
           type="info"
           class="filter-tag"
+          @close="removeSingleFilter(tag.field)"
         >
           {{ tag.label }}: {{ tag.valueLabel }}
         </el-tag>
-        <el-button link type="danger" style="margin-left: 12px; font-size: 13px;" @click="handleResetFilter">
+        <el-button
+          link
+          type="danger"
+          style="margin-left: 12px; font-size: 13px;"
+          @click="handleResetFilter"
+        >
           清空全部
         </el-button>
       </div>
@@ -34,10 +39,10 @@
         @print="handlePrint"
       >
         <template #toolbar-extra>
-          <el-button 
-            v-if="filterableFields.length > 0" 
-            type="default" 
-            :icon="Filter" 
+          <el-button
+            v-if="filterableFields.length > 0"
+            type="default"
+            :icon="Filter"
             @click="showFilterDrawer = true"
           >
             高级筛选
@@ -48,8 +53,12 @@
       <!-- 高级筛选抽屉 -->
       <el-drawer v-model="showFilterDrawer" title="高级筛选" size="320px">
         <el-form label-position="top">
-          <el-form-item v-for="field in filterableFields" :key="field.field" :label="field.label">
-            <!-- 下拉筛选 -->
+          <el-form-item
+            v-for="field in filterableFields"
+            :key="field.field"
+            :label="field.label"
+          >
+            <!-- 下拉/单选筛选 -->
             <el-select
               v-if="['select', 'radio'].includes(field.type)"
               v-model="filterValues[field.field]"
@@ -64,6 +73,7 @@
                 :value="opt.value"
               />
             </el-select>
+
             <!-- 文本输入筛选 -->
             <el-input
               v-else
@@ -73,7 +83,7 @@
             />
           </el-form-item>
         </el-form>
-        
+
         <template #footer>
           <div style="display: flex; gap: 12px;">
             <el-button style="flex: 1" @click="handleResetFilter">重置</el-button>
@@ -99,18 +109,35 @@
       </el-dialog>
 
       <!-- 详情抽屉 -->
-      <el-drawer v-model="drawerVisible" title="数据详情" size="600px" destroy-on-close>
-        <FormDetail v-if="currentDetailData" :schema="schema" :record="currentDetailData" />
+      <el-drawer
+        v-model="drawerVisible"
+        title="数据详情"
+        size="600px"
+        destroy-on-close
+      >
+        <template v-if="currentDetailData">
+          <FormDetail :schema="schema" :record="currentDetailData" />
+
+          <!-- 操作人留痕信息 -->
+          <div
+            v-if="currentDetailMeta"
+            style="margin-top: 16px; padding-top: 12px; border-top: 1px solid #ebeef5; color: #909399; font-size: 13px; line-height: 1.8;"
+          >
+            <div>创建时间：{{ formatTime(currentDetailMeta.createdAt) }}</div>
+            <div>创建人：{{ currentDetailMeta.createdBy || '—' }}</div>
+            <div>最后修改人：{{ currentDetailMeta.updatedBy || '—' }}</div>
+          </div>
+        </template>
       </el-drawer>
-      
+
       <!-- 隐藏的打印模板 -->
-      <PrintTemplate 
-        v-if="printRecord" 
-        :schema="schema" 
-        :record="printRecord" 
+      <PrintTemplate
+        v-if="printRecord"
+        :schema="schema"
+        :record="printRecord"
       />
     </template>
-    
+
     <el-empty v-else description="找不到该表单，或者加载中..." />
   </PageContainer>
 </template>
@@ -125,7 +152,13 @@ import FormTable from '@/components/FormTable.vue';
 import DynamicForm from '@/components/DynamicForm.vue';
 import FormDetail from '@/components/FormDetail.vue';
 import PrintTemplate from '@/components/PrintTemplate.vue';
-import { getFormSchema, getRecords, createRecord, updateRecord, deleteRecord } from '@/api/forms';
+import {
+  getFormSchema,
+  getRecords,
+  createRecord,
+  updateRecord,
+  deleteRecord,
+} from '@/api/forms';
 import type { FormSchema } from '@/types/form';
 
 const route = useRoute();
@@ -146,29 +179,34 @@ const searchKeyword = ref('');
 const showFilterDrawer = ref(false);
 const filterValues = ref<Record<string, string>>({});
 
-// 哪些字段可以被筛选
 const filterableFields = computed(() => {
-  return (schema.value?.fields || []).filter(f => f.filterable);
+  return (schema.value?.fields || []).filter((f) => f.filterable);
 });
 
-// 👇 新增：计算当前真正生效的筛选条件（用于在页面顶部渲染 Tag）
+// 当前生效的筛选条件 Tag
 const activeFilterTags = computed(() => {
   if (!schema.value) return [];
   const tags: { field: string; label: string; valueLabel: string }[] = [];
-  
+
   for (const [key, val] of Object.entries(filterValues.value)) {
     if (!val) continue;
-    const field = schema.value.fields.find(f => f.field === key);
-    if (field) {
-      // 如果是下拉框，把 value 翻译成中文 label
-      let displayVal = val;
-      if (field.options && field.options.length > 0) {
-        const opt = field.options.find(o => o.value === val);
-        if (opt) displayVal = opt.label;
-      }
-      tags.push({ field: key, label: field.label, valueLabel: displayVal });
+
+    const field = schema.value.fields.find((f) => f.field === key);
+    if (!field) continue;
+
+    let displayVal = val;
+    if (field.options && field.options.length > 0) {
+      const opt = field.options.find((o) => o.value === val);
+      if (opt) displayVal = opt.label;
     }
+
+    tags.push({
+      field: key,
+      label: field.label,
+      valueLabel: displayVal,
+    });
   }
+
   return tags;
 });
 
@@ -179,16 +217,26 @@ const submitting = ref(false);
 const currentFormData = ref<Record<string, any>>({});
 const drawerVisible = ref(false);
 const currentDetailData = ref<Record<string, any> | null>(null);
+const currentDetailMeta = ref<{
+  createdAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
+} | null>(null);
 let editingId: number | null = null;
 
 // 打印数据状态
 const printRecord = ref<Record<string, any> | null>(null);
 
+const formatTime = (val?: string) => {
+  if (!val) return '—';
+  return val.replace('T', ' ').slice(0, 19);
+};
+
 const initPage = async () => {
   loading.value = true;
   tableData.value = [];
   schema.value = null;
-  
+
   try {
     const schemaRes = await getFormSchema(currentFormId.value);
     schema.value = schemaRes.data.data;
@@ -203,9 +251,10 @@ const initPage = async () => {
 const fetchList = async () => {
   if (!schema.value) return;
   loading.value = true;
+
   try {
     const activeFilters: Record<string, string> = {};
-    Object.keys(filterValues.value).forEach(key => {
+    Object.keys(filterValues.value).forEach((key) => {
       if (filterValues.value[key]) {
         activeFilters[key] = filterValues.value[key];
       }
@@ -215,8 +264,12 @@ const fetchList = async () => {
       page: currentPage.value,
       size: pageSize.value,
       keyword: searchKeyword.value,
-      filters: Object.keys(activeFilters).length > 0 ? JSON.stringify(activeFilters) : ''
+      filters:
+        Object.keys(activeFilters).length > 0
+          ? JSON.stringify(activeFilters)
+          : '',
     });
+
     tableData.value = res.data.data.items;
     total.value = res.data.data.total;
   } catch (error) {
@@ -239,22 +292,30 @@ onUnmounted(() => {
   window.removeEventListener('afterprint', handleAfterPrint);
 });
 
-watch(() => route.params.formId, (newId) => {
-  if (newId) {
-    currentPage.value = 1;
-    searchKeyword.value = '';
-    filterValues.value = {};
-    showFilterDrawer.value = false;
-    dialogVisible.value = false;
-    drawerVisible.value = false;
-    initPage();
-  }
-});
+// 路由切换表单时清空所有状态，防止数据串台
+watch(
+  () => route.params.formId,
+  (newId) => {
+    if (newId) {
+      currentPage.value = 1;
+      pageSize.value = 20;
+      searchKeyword.value = '';
+      filterValues.value = {};
+      showFilterDrawer.value = false;
+      dialogVisible.value = false;
+      drawerVisible.value = false;
+      editingId = null;
+      currentDetailMeta.value = null;
+      printRecord.value = null;
+      initPage();
+    }
+  },
+);
 
 // --- 交互逻辑 ---
 
 const handleFilter = () => {
-  currentPage.value = 1; 
+  currentPage.value = 1;
   showFilterDrawer.value = false;
   fetchList();
 };
@@ -265,7 +326,6 @@ const handleResetFilter = () => {
   fetchList();
 };
 
-// 👇 新增：移除单个筛选标签
 const removeSingleFilter = (fieldKey: string) => {
   delete filterValues.value[fieldKey];
   currentPage.value = 1;
@@ -287,33 +347,43 @@ const handlePageChange = (page: number, size: number) => {
 const handleCreate = () => {
   dialogMode.value = 'create';
   editingId = null;
-  currentFormData.value = {}; 
+  currentFormData.value = {};
   dialogVisible.value = true;
 };
 
 const handleEdit = (row: any) => {
   dialogMode.value = 'edit';
   editingId = row.id;
-  currentFormData.value = { ...row.data }; 
+  currentFormData.value = { ...row.data };
   dialogVisible.value = true;
 };
 
 const handleView = (row: any) => {
   currentDetailData.value = row.data;
+  currentDetailMeta.value = {
+    createdAt: row.createdAt,
+    createdBy: row.createdBy,
+    updatedBy: row.updatedBy,
+  };
   drawerVisible.value = true;
 };
 
 const handleDelete = (row: any) => {
-  const mainField = schema.value?.fields.find(f => f.listVisible)?.field || '记录';
+  const mainField =
+    schema.value?.fields.find((f) => f.listVisible)?.field || '记录';
   const name = row.data[mainField] || '该记录';
 
-  ElMessageBox.confirm(`确定要删除 "${name}" 吗？`, '提示', { type: 'warning' })
+  ElMessageBox.confirm(`确定要删除 "${name}" 吗？`, '提示', {
+    type: 'warning',
+  })
     .then(async () => {
-      await deleteRecord(currentFormId.value, row.id); 
+      await deleteRecord(currentFormId.value, row.id);
       ElMessage.success('删除成功');
+
       if (tableData.value.length === 1 && currentPage.value > 1) {
         currentPage.value--;
       }
+
       fetchList();
     })
     .catch(() => {});
@@ -321,14 +391,16 @@ const handleDelete = (row: any) => {
 
 const submitForm = async (data: Record<string, any>) => {
   submitting.value = true;
+
   try {
     if (dialogMode.value === 'create') {
-      await createRecord(currentFormId.value, data); 
+      await createRecord(currentFormId.value, data);
       ElMessage.success('新增成功');
     } else if (editingId) {
-      await updateRecord(currentFormId.value, editingId, data); 
+      await updateRecord(currentFormId.value, editingId, data);
       ElMessage.success('编辑成功');
     }
+
     dialogVisible.value = false;
     fetchList();
   } catch (error) {
@@ -338,18 +410,21 @@ const submitForm = async (data: Record<string, any>) => {
   }
 };
 
+// 打印：等待模板渲染和图片加载完成
 const waitForImages = async () => {
   const images = document.querySelectorAll('#print-section img');
   const promises = Array.from(images).map((img) => {
     return new Promise<void>((resolve) => {
-      if ((img as HTMLImageElement).complete) {
+      const el = img as HTMLImageElement;
+      if (el.complete) {
         resolve();
       } else {
-        (img as HTMLImageElement).onload = () => resolve();
-        (img as HTMLImageElement).onerror = () => resolve();
+        el.onload = () => resolve();
+        el.onerror = () => resolve();
       }
     });
   });
+
   await Promise.all(promises);
 };
 
@@ -362,21 +437,22 @@ const handlePrint = async (row: any) => {
 </script>
 
 <style scoped>
-/* 👇 新增：筛选标签栏的样式 */
 .active-filters-bar {
   display: flex;
   align-items: center;
-  background-color: #f4f4f5; /* 浅灰色背景，醒目但不刺眼 */
+  background-color: #f4f4f5;
   padding: 8px 16px;
   border-radius: 4px;
   margin-bottom: 16px;
   flex-wrap: wrap;
   gap: 8px;
 }
+
 .filter-label {
   font-size: 13px;
   color: #606266;
 }
+
 .filter-tag {
   background-color: #fff;
 }
